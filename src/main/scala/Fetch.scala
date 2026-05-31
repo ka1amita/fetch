@@ -25,7 +25,7 @@ package com.matejkala.readbehind
 // Step 1 — The Data Type
 // ============================================================
 //
-// Fetch[E, A] describes a computation that:
+// Fetch[SOURCE, RESULT] describes a computation that:
 //   • may look up entities of type E by Long ID
 //   • ultimately produces a value of type A
 //
@@ -35,30 +35,30 @@ package com.matejkala.readbehind
 //
 // Nothing executes yet. This is just a description.
 
-enum Fetch[E, +A]:
-  case Pure(value: A)
-  case Single(id: Long) extends Fetch[E, E] // fetching an E returns an E
+enum Fetch[SOURCE, +RESULT]:
+  case Pure(value: RESULT)
+  case Single(id: Long) extends Fetch[SOURCE, SOURCE] // fetching an E returns an E
 
   // ============================================================
   // Step 2 — Functor
   // ============================================================
   //
-  // Mapped[E, B, A] stores:
-  //   • an inner Fetch[E, B] — what to compute first
+  // Mapped[S, B, A] stores:
+  //   • an inner Fetch[S, B] — what to compute first
   //   • a function  B => A   — how to transform its result
   //
   // map doesn't run anything; it just wraps the tree one level deeper.
   // The interpreter will apply f when it evaluates this node.
 
-  case Mapped[E, B, +A](fetch: Fetch[E, B], f: B => A) extends Fetch[E, A]
+  case Mapped[S, A, +B](fetch: Fetch[S, A], f: A => B) extends Fetch[S, B]
 
   // ============================================================
   // Step 3 — Applicative
   // ============================================================
   //
-  // Zipped[E, B, C, A] holds:
-  //   • left  : Fetch[E, B]    — first independent computation
-  //   • right : Fetch[E, C]    — second independent computation
+  // Zipped[S, B, C, A] holds:
+  //   • left  : Fetch[S, B]    — first independent computation
+  //   • right : Fetch[S, C]    — second independent computation
   //   • f     : (B, C) => A    — how to combine their results
   //
   // KEY INSIGHT: left and right have NO data dependency between them.
@@ -69,15 +69,15 @@ enum Fetch[E, +A]:
   // depends on the RESULT of the first, so you can't know its IDs
   // until you've already run the first. That breaks batching.
 
-  case Zipped[E, B, C, +A](left: Fetch[E, B], right: Fetch[E, C], f: (B, C) => A) extends Fetch[E, A]
+  case Zipped[S, A, B, +C](left: Fetch[S, A], right: Fetch[S, B], f: (A, B) => C) extends Fetch[S, C]
 
   // ============================================================
   // Step 9 — Monad (flatMap / FlatMapped)
   // ============================================================
   //
-  // FlatMapped[E, B, A] stores:
-  //   • fetch : Fetch[E, B]      — the first computation
-  //   • f     : B => Fetch[E, A] — produces the NEXT computation
+  // FlatMapped[S, B, A] stores:
+  //   • fetch : Fetch[S, B]      — the first computation
+  //   • f     : B => Fetch[S, A] — produces the NEXT computation
   //                                from the RESULT of the first
   //
   // Because f is a function, the interpreter cannot inspect the
@@ -88,34 +88,34 @@ enum Fetch[E, +A]:
   // Everything reachable without crossing a FlatMapped boundary
   // is still batched together in one round.
 
-  case FlatMapped[E, B, +A](fetch: Fetch[E, B], f: B => Fetch[E, A]) extends Fetch[E, A]
+  case FlatMapped[S, A, +B](fetch: Fetch[S, A], f: A => Fetch[S, B]) extends Fetch[S, B]
 
 object Fetch:
 
   // Smart constructor — supply both type params explicitly so the compiler
   // doesn't have to infer them from just a Long argument.
-  def single[E](id: Long): Fetch[E, E] = Fetch.Single[E, E](id)
+  def single[S](id: Long): Fetch[S, S] = Fetch.Single[S, S](id)
 
-  extension [E, A](fa: Fetch[E, A])
-    def map[B](f: A => B): Fetch[E, B] = Fetch.Mapped(fa, f)
+  extension [S, A](fa: Fetch[S, A])
+    def map[B](f: A => B): Fetch[S, B] = Fetch.Mapped(fa, f)
 
     // zip pairs fa with fb — their IDs can all be batched together
-    infix def zip[B](fb: Fetch[E, B]): Fetch[E, (A, B)] =
+    infix def zip[B](fb: Fetch[S, B]): Fetch[S, (A, B)] =
       Fetch.Zipped(fa, fb, (a, b) => (a, b))
 
     // flatMap sequences computations — the second fetch is UNKNOWN until
     // the first completes, so it always forces a new batching round.
-    def flatMap[B](f: A => Fetch[E, B]): Fetch[E, B] = Fetch.FlatMapped(fa, f)
+    def flatMap[B](f: A => Fetch[S, B]): Fetch[S, B] = Fetch.FlatMapped(fa, f)
 
   // map2: combine two independent fetches with a function
-  def map2[E, A, B, C](fa: Fetch[E, A], fb: Fetch[E, B])(f: (A, B) => C): Fetch[E, C] =
+  def map2[S, A, B, C](fa: Fetch[S, A], fb: Fetch[S, B])(f: (A, B) => C): Fetch[S, C] =
     Fetch.Zipped(fa, fb, f)
 
   // ============================================================
   // Step 4 — sequence
   // ============================================================
   //
-  // sequence turns List[Fetch[E, A]] into Fetch[E, List[A]].
+  // sequence turns List[Fetch[S, A]] into Fetch[S, List[A]].
   //
   // It folds the list with map2, building one Zipped tree:
   //
@@ -130,7 +130,7 @@ object Fetch:
   //
   // Note: we use foldRight so the list order is preserved.
 
-  def sequence[E, A](fetches: List[Fetch[E, A]]): Fetch[E, List[A]] =
+  def sequence[S, A](fetches: List[Fetch[S, A]]): Fetch[S, List[A]] =
     fetches.foldRight(Fetch.Pure(List.empty[A]))(
       (fa, acc) => map2(fa, acc)(_ :: _)
     )
@@ -139,18 +139,18 @@ object Fetch:
 // Step 5 — DataSource + pending  (Phase 1 of the interpreter)
 // ============================================================
 //
-// DataSource[E] is the only thing that knows how to hit the DB.
+// DataSource[S] is the only thing that knows how to hit the DB.
 // It takes a Set of IDs and returns a Map of results — one query.
 
-trait DataSource[E]:
-  def fetchBatch(ids: Set[Long]): Map[Long, E]
+trait DataSource[S]:
+  def fetchBatch(ids: Set[Long]): Map[Long, S]
 
 object FetchInterpreter:
 
   // Phase 1 (per round): collect IDs visible at the current frontier.
   // For FlatMapped we can only see the LEFT side — the right side is a
   // function (B => Fetch) that is opaque until the left side resolves.
-  def pending[E, A](fetch: Fetch[E, A]): Set[Long] = fetch match
+  def pending[S, A](fetch: Fetch[S, A]): Set[Long] = fetch match
     case Fetch.Pure(_) => Set.empty
     case Fetch.Single(id) => Set(id)
     case Fetch.Mapped(fa, _) => pending(fa)
@@ -170,7 +170,7 @@ object FetchInterpreter:
   //
   // Returns a new (simpler) Fetch — either Pure or still blocked.
 
-  def advance[E, A](fetch: Fetch[E, A], cache: Map[Long, E]): Fetch[E, A] = fetch match
+  def advance[S, A](fetch: Fetch[S, A], cache: Map[Long, S]): Fetch[S, A] = fetch match
     case Fetch.Pure(a) => Fetch.Pure(a)
     case Fetch.Single(id) => Fetch.Pure(cache(id))
     case Fetch.Mapped(fa, f) =>
@@ -200,7 +200,7 @@ object FetchInterpreter:
   // Each FlatMapped boundary adds at minimum one extra round.
 
   @annotation.tailrec
-  def interpret[E, A](fetch: Fetch[E, A])(source: DataSource[E]): A = fetch match
+  def interpret[S, A](fetch: Fetch[S, A])(source: DataSource[S]): A = fetch match
     case Fetch.Pure(a) => a
     case _ =>
       val ids = pending(fetch)
@@ -216,28 +216,28 @@ case class Post(id: Long, authorId: Long, title: String)
 // Step 10 — Multiple entity types
 // ============================================================
 //
-// Fetch[E, A] forces one DataSource for the whole computation.
+// Fetch[S, A] forces one DataSource for the whole computation.
 // To mix e.g. User and Post fetches in one tree we need each
 // Single node to carry its OWN DataSource.  We drop the E type
 // param from Fetch entirely and embed it inside a typed Request.
 //
-//   Request[E] = (id: Long, source: DataSource[E])
+//   Request[S] = (id: Long, source: DataSource[S])
 //
 // Fetch[+A] is now a single-parameter ADT.  The interpreter
 // groups pending requests by DataSource identity and fires
 // one batch per distinct source per round.
 
-case class Request[E](id: Long, source: DataSource[E])
+case class Request[S](id: Long, source: DataSource[S])
 
 enum FetchM[+A]:
   case Pure(value: A)
-  case Single[E](req: Request[E]) extends FetchM[E]
+  case Single[S](req: Request[S]) extends FetchM[S]
   case Mapped[B, +A](fetch: FetchM[B], f: B => A) extends FetchM[A]
   case Zipped[B, C, +A](left: FetchM[B], right: FetchM[C], f: (B, C) => A) extends FetchM[A]
   case FlatMapped[B, +A](fetch: FetchM[B], f: B => FetchM[A]) extends FetchM[A]
 
 object FetchM:
-  def single[E](id: Long, source: DataSource[E]): FetchM[E] =
+  def single[S](id: Long, source: DataSource[S]): FetchM[S] =
     FetchM.Single(Request(id, source))
 
   extension [A](fa: FetchM[A])

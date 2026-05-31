@@ -7,7 +7,7 @@ class FetchRegistrySpec extends munit.FunSuite:
   // ----------------------------------------------------------------
   // Fake sources — same pattern as FetchSpec: Map + call counter
   // ----------------------------------------------------------------
-  class CountingSource[E](data: Map[Long, E]) extends DataSource[E]:
+  class DataSourceMock[E](data: Map[Long, E]) extends DataSource[E]:
     var callCount                = 0
     var lastBatchIds: Set[Long]  = Set.empty
     def fetchBatch(ids: Set[Long]): Map[Long, E] =
@@ -15,12 +15,12 @@ class FetchRegistrySpec extends munit.FunSuite:
       lastBatchIds = ids
       data.filter((id, _) => ids.contains(id))
 
-  val userDb = Map(
+  val users = Map(
     1L -> User(1, "Alice"),
     2L -> User(2, "Bob"),
     3L -> User(3, "Carol"),
   )
-  val postDb = Map(
+  val posts = Map(
     10L -> Post(10, 1L, "FP in Scala"),
     11L -> Post(11, 2L, "Effects"),
     12L -> Post(12, 3L, "Monads"),
@@ -31,8 +31,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   // ----------------------------------------------------------------
 
   test("registry resolves the correct DataSource by entity type") {
-    val userSrc = CountingSource(userDb)
-    val postSrc = CountingSource(postDb)
+    val userSrc = DataSourceMock(users)
+    val postSrc = DataSourceMock(posts)
 
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](userSrc)
@@ -52,8 +52,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   }
 
   test("registering the same type twice uses the last registration") {
-    val first  = CountingSource(Map(1L -> User(1, "Old")))
-    val second = CountingSource(Map(1L -> User(1, "New")))
+    val first  = DataSourceMock(Map(1L -> User(1, "Old")))
+    val second = DataSourceMock(Map(1L -> User(1, "New")))
 
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](first)
@@ -70,7 +70,7 @@ class FetchRegistrySpec extends munit.FunSuite:
   // ----------------------------------------------------------------
 
   test("single[E](id) resolves DataSource from registry, not from the call site") {
-    val userSrc = CountingSource(userDb)
+    val userSrc = DataSourceMock(users)
     given DataSourceRegistry = DataSourceRegistry().register[User](userSrc)
 
     // Note: no datasource argument here — just the type and id
@@ -84,8 +84,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   // ----------------------------------------------------------------
 
   test("map2 of different types issues one batch per source in one round") {
-    val userSrc = CountingSource(userDb)
-    val postSrc = CountingSource(postDb)
+    val userSrc = DataSourceMock(users)
+    val postSrc = DataSourceMock(posts)
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](userSrc)
       .register[Post](postSrc)
@@ -102,7 +102,7 @@ class FetchRegistrySpec extends munit.FunSuite:
   }
 
   test("sequence of same type issues one batch call for all ids") {
-    val userSrc = CountingSource(userDb)
+    val userSrc = DataSourceMock(users)
     given DataSourceRegistry = DataSourceRegistry().register[User](userSrc)
 
     val result = interpret(FetchR.sequence(List(1L, 2L, 3L).map(FetchR.single[User])))
@@ -112,8 +112,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   }
 
   test("sequence of mixed types batches each type in one round") {
-    val userSrc = CountingSource(userDb)
-    val postSrc = CountingSource(postDb)
+    val userSrc = DataSourceMock(users)
+    val postSrc = DataSourceMock(posts)
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](userSrc)
       .register[Post](postSrc)
@@ -135,8 +135,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   // ----------------------------------------------------------------
 
   test("flatMap across types uses two rounds, each batching its type") {
-    val userSrc = CountingSource(userDb)
-    val postSrc = CountingSource(postDb)
+    val userSrc = DataSourceMock(users)
+    val postSrc = DataSourceMock(posts)
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](userSrc)
       .register[Post](postSrc)
@@ -153,8 +153,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   }
 
   test("within a flatMap round, independent fetches of the same type are still batched") {
-    val userSrc = CountingSource(userDb)
-    val postSrc = CountingSource(postDb)
+    val userSrc = DataSourceMock(users)
+    val postSrc = DataSourceMock(posts)
     given DataSourceRegistry = DataSourceRegistry()
       .register[User](userSrc)
       .register[Post](postSrc)
@@ -183,8 +183,8 @@ class FetchRegistrySpec extends munit.FunSuite:
   test("the same FetchR tree can be run against different registries") {
     val fetch = FetchR.single[User](1L).map(_.name)
 
-    val prodSrc = CountingSource(Map(1L -> User(1, "Alice")))
-    val testSrc = CountingSource(Map(1L -> User(1, "TestUser")))
+    val prodSrc = DataSourceMock(Map(1L -> User(1, "Alice")))
+    val testSrc = DataSourceMock(Map(1L -> User(1, "TestUser")))
 
     val prodResult =
       given DataSourceRegistry = DataSourceRegistry().register[User](prodSrc)

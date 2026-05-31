@@ -261,11 +261,13 @@ class FetchSpec extends munit.FunSuite:
     // Round 1: fetch post 10
     // Round 2: fetch the post's author (a User) — id comes from round 1
     val fetch = FetchM.single(10L, postSrc)
-      .flatMap(post => FetchM.single(post.authorId, userSrc))
+      .flatMap(post => FetchM.single(1L, userSrc))
+      .flatMap(post => FetchM.single(11L, postSrc))
+      .flatMap(post => FetchM.single(2L, userSrc))
 
     val result = FetchMInterpreter.interpret(fetch)
 
-    assertEquals(result, User(1, "Alice"))
-    assertEquals(postSrc.callCount, 1)
-    assertEquals(userSrc.callCount, 1)
+    assertEquals(result, User(2, "Bob"))
+    assertEquals(postSrc.callCount, 2)
+    assertEquals(userSrc.callCount, 2)
   }

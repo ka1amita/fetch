@@ -80,6 +80,15 @@ public class JFetchTest {
     }
 
     @Test
+    public void emptySequenceDoesntIssueAnyCall() {
+        var src = new DataSourceMock<>(users);
+        var fetch = JFetch.sequence(List.of());
+        var result = JFetch.Interpreter.run(fetch);
+        assertEquals(List.of(), result);
+        assertEquals(0, src.callCount);
+    }
+
+    @Test
     public void sequencePreservesOriginalListOrder() {
         var src = new DataSourceMock<>(users);
         var ids = List.of(4L, 2L, 1L, 3L);
@@ -149,6 +158,46 @@ public class JFetchTest {
         var result = JFetch.Interpreter.run(fetch);
         assertEquals(List.of(new User(3, "Carol"), new User(4, "Dave")), result);
         assertEquals(2, src.callCount);
+    }
+
+    @Test
+    public void identicalIndependentFetchesAreNotFetchedAgain() {
+        var src = new DataSourceMock<>(users);
+        // Round 1: fetch users 1 and 2 together
+        // Round 2: don't fetch users 1 and 2 again (ids identical to the round-1)
+        var fetch = JFetch.map2(
+                JFetch.single(1L, src),
+                JFetch.single(2L, src),
+                (u1, u2) -> List.of(u1.id(), u2.id())
+        ).flatMap(ids -> JFetch.map2(
+                JFetch.single(ids.get(0), src),
+                JFetch.single(ids.get(1), src),
+                List::of
+        ));
+        var result = JFetch.Interpreter.run(fetch);
+        assertEquals(List.of(new User(1, "Alice"), new User(2, "Bob")), result);
+        assertEquals(1, src.callCount);
+        assertEquals(List.of(Set.of(1L, 2L)), src.idsHistory);
+    }
+
+    @Test
+    public void partiallyIdenticalIndependentFetchesAreFetchedWithoutTheIdenticalPart() {
+        var src = new DataSourceMock<>(users);
+        // Round 1: fetch users 1 and 2 together
+        // Round 2: don't fetch user 1 again but fetch user 3 (ids derived from round-1 results)
+        var fetch = JFetch.map2(
+                JFetch.single(1L, src),
+                JFetch.single(2L, src),
+                (u1, u2) -> List.of(u1.id() + 1, u2.id() + 1)
+        ).flatMap(ids -> JFetch.map2(
+                JFetch.single(ids.get(0), src),
+                JFetch.single(ids.get(1), src),
+                List::of
+        ));
+        var result = JFetch.Interpreter.run(fetch);
+        assertEquals(List.of(new User(2, "Bob"), new User(3, "Carol")), result);
+        assertEquals(2, src.callCount);
+        assertEquals(List.of(Set.of(1L, 2L), Set.of(3L)), src.idsHistory);
     }
 
     @Test

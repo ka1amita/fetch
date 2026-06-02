@@ -197,13 +197,18 @@ public abstract sealed class JFetch<T> {
                 var reqs = pending(currentFetch);
 
                 // Phase 2: group requests by source identity, fire one remote fetch per source.
-                var idsBySources = new LinkedHashMap<DataSource<Object, Object>, Set<Object>>();
+                var reqIdsBySrcs = new LinkedHashMap<DataSource<Object, Object>, Set<Object>>();
                 for (var req : reqs) {
-                    idsBySources.computeIfAbsent(req.source(), _ -> new HashSet<>()).add(req.id());
+                    if (!cache.computeIfAbsent(req.source(), _ -> new HashMap<>()).containsKey(req.id())) {
+                        reqIdsBySrcs.computeIfAbsent(req.source(), _ -> new HashSet<>()).add(req.id());
+                    }
                 }
 
-                for (var idsBySource : idsBySources.entrySet()) {
-                    cache.put(idsBySource.getKey(), idsBySource.getKey().fetch(idsBySource.getValue()));
+                for (var reqIdsBySrc : reqIdsBySrcs.entrySet()) {
+                    var src = reqIdsBySrc.getKey();
+                    var reqIds = reqIdsBySrc.getValue();
+                    var fetched = src.fetch(reqIds);
+                    cache.get(src).putAll(fetched);
                 }
 
                 // Phase 3: substitute results, simplify tree.

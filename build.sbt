@@ -4,5 +4,11 @@ lazy val root = (project in file("."))
   .settings(
     name := "ReadBehind",
     idePackagePrefix := Some("com.matejkala.readbehind"),
-    libraryDependencies += "org.scalameta" %% "munit" % "1.0.0" % Test,
+    javacOptions ++= Seq("--release", "25"),
+    libraryDependencies ++= Seq(
+      "org.scalameta" %% "munit" % "1.0.0" % Test,
+      "junit"          %  "junit" % "4.13.2" % Test,
+      "com.novocode"   %  "junit-interface" % "0.11" % Test,
+    ),
+    testOptions += Tests.Argument(TestFrameworks.JUnit, "-v"),
   )

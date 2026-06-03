@@ -379,7 +379,7 @@ public class JFetchTest {
     private record PostOpt(long id, Optional<Long> authorId, String title) {
     }
 
-    static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {
+    private static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {
         private final Map<ID, T> data;
         private final List<Set<ID>> idsHistory = new ArrayList<>();
         private int callCount = 0;

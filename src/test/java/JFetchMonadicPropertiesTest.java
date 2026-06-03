@@ -42,8 +42,8 @@ class JFetchMonadicPropertiesTest {
     //   fmap id       ≡  id
     //   fmap (g ∘ f)  ≡  fmap g ∘ fmap f
 
-    private static CountingSource counting(Map<Long, String> data) {
-        return new CountingSource(data);
+    private static DataSourceMock counting(Map<Long, String> data) {
+        return new DataSourceMock(data);
     }
 
     // Single shared key universe: IDs and map keys both in [1..100].
@@ -277,12 +277,12 @@ class JFetchMonadicPropertiesTest {
         assertEquals("ABSENT", result);
     }
 
-    static class CountingSource implements JFetch.DataSource<Long, String> {
+    private static class DataSourceMock implements JFetch.DataSource<Long, String> {
         final Map<Long, String> data;
         int calls = 0;
         Set<Long> lastIds = Set.of();
 
-        CountingSource(Map<Long, String> data) {
+        DataSourceMock(Map<Long, String> data) {
             this.data = data;
         }
 

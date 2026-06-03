@@ -20,15 +20,11 @@ public class JFetchTest {
             11L, new Post(11, 2L, "Effects")
     );
 
-    // Mock 
-
     @Test
     public void pureReturnsValueWithoutTouchingDataSource() {
         var result = JFetch.Interpreter.run(new JFetch.Pure<>("hello"));
         assertEquals("hello", result);
     }
-
-    // Fixtures 
 
     @Test
     public void singleFetchesOneEntityInOneBatchCall() {
@@ -46,8 +42,6 @@ public class JFetchTest {
         assertEquals(1, src.callCount);
     }
 
-    // Pure 
-
     @Test
     public void map2BatchesTwoQueriesIntoOneCall() {
         var src = new DataSourceMock<>(users);
@@ -62,14 +56,14 @@ public class JFetchTest {
         assertEquals(Set.of(1L, 2L), src.lastIds);
     }
 
-    // Single 
-
     @Test
     public void sequenceIssuesExactlyOneBatchCall() {
         var src = new DataSourceMock<>(users);
         var fetch = JFetch.sequence(List.of(
-                JFetch.single(1L, src), JFetch.single(2L, src),
-                JFetch.single(3L, src), JFetch.single(4L, src)
+                JFetch.single(1L, src),
+                JFetch.single(2L, src),
+                JFetch.single(3L, src),
+                JFetch.single(4L, src)
         ));
         var result = JFetch.Interpreter.run(fetch);
         assertEquals(List.of(
@@ -97,8 +91,6 @@ public class JFetchTest {
         assertEquals(ids, result.stream().map(User::id).toList());
     }
 
-    // map2 / Zipped 
-
     @Test
     public void duplicateIdsDeduplicatedInBatch() {
         var src = new DataSourceMock<>(users);
@@ -107,8 +99,6 @@ public class JFetchTest {
         assertEquals(Set.of(1L), src.lastIds);
         assertEquals(List.of(new User(1, "Alice"), new User(1, "Alice")), result);
     }
-
-    // sequence 
 
     @Test
     public void flatMapRequiresTwoRoundsForSequentialDependency() {
@@ -138,8 +128,6 @@ public class JFetchTest {
         assertEquals(new User(2, "Bob"), result);
         assertEquals(1, src.callCount);
     }
-
-    // flatMap 
 
     @Test
     public void independentFetchesOnEachFlatMapSideAreBatchedWithinTheirRound() {
@@ -246,10 +234,10 @@ public class JFetchTest {
         assertEquals(2, userSrc.callCount);
     }
 
-    record User(long id, String name) {
+    private record User(long id, String name) {
     }
 
-    record Post(long id, long authorId, String title) {
+    private record Post(long id, long authorId, String title) {
     }
 
     static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {

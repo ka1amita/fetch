@@ -7,8 +7,9 @@ lazy val root = (project in file("."))
     javacOptions ++= Seq("--release", "25"),
     libraryDependencies ++= Seq(
       "org.scalameta" %% "munit" % "1.0.0" % Test,
-      "junit"          %  "junit" % "4.13.2" % Test,
-      "com.novocode"   %  "junit-interface" % "0.11" % Test,
+      "junit"            %  "junit"           % "4.13.2" % Test,
+      "com.github.sbt"   %  "junit-interface" % "0.13.3" % Test,  // replaces novocode; supports JUnit Platform (needed for jqwik)
+      "net.jqwik"        %  "jqwik"           % "1.9.1"  % Test,
     ),
     testOptions += Tests.Argument(TestFrameworks.JUnit, "-v"),
   )

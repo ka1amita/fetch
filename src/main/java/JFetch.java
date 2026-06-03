@@ -15,14 +15,27 @@ import java.util.function.Function;
  * batched together in a single round. Each {@link FlatMapped} boundary introduces at least
  * one additional round, because the continuation is opaque until its input is resolved.
  */
+@SuppressWarnings("OptionalUsedAsFieldOrParameterType")
 public abstract sealed class JFetch<T> {
 
     private JFetch() {
     }
 
+    public static <A> JFetch<A> pure(A value) {
+        return new JFetch.Pure<>(value);
+    }
+
     @SuppressWarnings("unchecked")
     public static <ID, A> JFetch<A> single(ID id, DataSource<ID, A> source) {
         return new Single<>(new Request(id, (DataSource<Object, Object>) source));
+    }
+
+    public static <ID, A> JFetch<Optional<A>> sequenceSingle(Optional<ID> maybeId, DataSource<ID, A> source) {
+        return sequence(maybeId.map(id -> JFetch.single(id, source)));
+    }
+    
+    public static <ID, A> JFetch<Optional<A>> singleOption(ID id, DataSource<ID, A> source) {
+        return JFetch.single(id, source).map(Optional::ofNullable);
     }
 
     public static <A, B, C> JFetch<C> map2(JFetch<A> fa, JFetch<B> fb, BiFunction<A, B, C> f) {
@@ -42,6 +55,12 @@ public abstract sealed class JFetch<T> {
             });
         }
         return acc;
+    }
+
+    public static <A> JFetch<Optional<A>> sequence(Optional<JFetch<A>> maybeFetch) {
+        return maybeFetch
+                .map(fetch -> fetch.map(Optional::of))
+                .orElseGet(() -> new JFetch.Pure<>(Optional.empty()));
     }
 
     public <B> JFetch<B> map(Function<T, B> f) {

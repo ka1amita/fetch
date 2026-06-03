@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.util.*;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 public class JFetchTest {
 
@@ -31,6 +32,30 @@ public class JFetchTest {
         var src = new DataSourceMock<>(users);
         var result = JFetch.Interpreter.run(JFetch.single(1L, src));
         assertEquals(new User(1, "Alice"), result);
+        assertEquals(1, src.callCount);
+    }
+
+    @Test
+    public void givenRecordDoesntExistThenTheSingleFetchResultsInNullInOneBatchCall() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(JFetch.single(-1L, src));
+        assertNull(result);
+        assertEquals(1, src.callCount);
+    }
+
+    @Test(expected = NullPointerException.class)
+    public void givenRecordDoesntExistThenThrows() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(JFetch.single(-1L, src).map(User::name));
+        assertNull(result);
+        assertEquals(1, src.callCount);
+    }
+
+    @Test
+    public void givenRecordDoesntExistThenMapCoercesToNullResultWhenUsedWithOption() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(JFetch.singleOption(-1L, src).map(optUser -> optUser.map(User::name)));
+        assertEquals(Optional.empty(), result);
         assertEquals(1, src.callCount);
     }
 
@@ -234,10 +259,124 @@ public class JFetchTest {
         assertEquals(2, userSrc.callCount);
     }
 
+    @Test
+    public void optionalSingleReturnsPresentWhenFound() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(JFetch.singleOption(1L, src));
+        assertEquals(Optional.of(new User(1, "Alice")), result);
+        assertEquals(1, src.callCount);
+    }
+
+    @Test
+    public void optionalSingleReturnsEmptyWhenNotFound() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(JFetch.singleOption(-1L, src));
+        assertEquals(Optional.empty(), result);
+        assertEquals(1, src.callCount); // source is still called — it decides what's absent
+    }
+
+    @Test
+    public void optionalSinglesAreBatchedTogetherInOneRound() {
+        var src = new DataSourceMock<>(users);
+        var fetch = JFetch.map2(
+                JFetch.singleOption(1L, src),
+                JFetch.singleOption(-1L, src),
+                List::of
+        );
+        var result = JFetch.Interpreter.run(fetch);
+        assertEquals(List.of(Optional.of(new User(1, "Alice")), Optional.empty()), result);
+        assertEquals(1, src.callCount);
+        assertEquals(Set.of(1L, -1L), src.lastIds);
+    }
+
+    @Test
+    public void optionalWithPresentFetchRunsAndWrapsResult() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(
+                JFetch.sequence(Optional.of(JFetch.single(2L, src)))
+        );
+        assertEquals(Optional.of(new User(2, "Bob")), result);
+        assertEquals(1, src.callCount);
+    }
+
+    @Test
+    public void optionalWithEmptyDoesNotCallDataSource() {
+        var src = new DataSourceMock<>(users);
+        var result = JFetch.Interpreter.run(
+                JFetch.sequence(Optional.empty())
+        );
+        assertEquals(Optional.empty(), result);
+        assertEquals(0, src.callCount);
+    }
+
+    @Test
+    public void flatMapFetchesAuthorWhenForeignKeyPresent() {
+        var postSrc = new DataSourceMock<>(Map.of(
+                10L, new PostOpt(10, Optional.of(1L), "FP in Scala")
+        ));
+        var userSrc = new DataSourceMock<>(users);
+
+        var fetch = JFetch.single(10L, postSrc)
+                .flatMap(post -> JFetch.sequence(
+                        post.authorId().map(id -> JFetch.single(id, userSrc))
+                ));
+        var result = JFetch.Interpreter.run(fetch);
+
+        assertEquals(Optional.of(new User(1, "Alice")), result);
+        assertEquals(1, postSrc.callCount);
+        assertEquals(1, userSrc.callCount);
+    }
+
+    @Test
+    public void flatMapReturnsEmptyWhenForeignKeyAbsent() {
+        var postSrc = new DataSourceMock<>(Map.of(
+                12L, new PostOpt(12, Optional.empty(), "Anonymous")
+        ));
+        var userSrc = new DataSourceMock<>(users);
+
+        var fetch = JFetch.single(12L, postSrc)
+                .flatMap(post -> JFetch.sequence(
+                        post.authorId().map(id -> JFetch.single(id, userSrc))
+                ));
+        var result = JFetch.Interpreter.run(fetch);
+
+        assertEquals(Optional.empty(), result);
+        assertEquals(1, postSrc.callCount);
+        assertEquals(0, userSrc.callCount); // FK absent → second round never touches userSrc
+    }
+
+    @Test
+    public void presentAndAbsentFksAreResolvedInSameRound() {
+        // Round 1: both posts fetched together.
+        // Round 2: only the post with authorId present produces a Single node;
+        //         the other becomes Pure(empty). One user batch covers both continuations.
+        var postSrc = new DataSourceMock<>(Map.of(
+                10L, new PostOpt(10, Optional.of(1L), "FP in Scala"),
+                12L, new PostOpt(12, Optional.empty(), "Anonymous")
+        ));
+        var userSrc = new DataSourceMock<>(users);
+
+        var fetch = JFetch.map2(
+                JFetch.single(10L, postSrc).flatMap(p ->
+                        JFetch.sequence(p.authorId().map(id -> JFetch.single(id, userSrc)))),
+                JFetch.single(12L, postSrc).flatMap(p ->
+                        JFetch.sequence(p.authorId().map(id -> JFetch.single(id, userSrc)))),
+                List::of
+        );
+        var result = JFetch.Interpreter.run(fetch);
+
+        assertEquals(List.of(Optional.of(new User(1, "Alice")), Optional.empty()), result);
+        assertEquals(1, postSrc.callCount);
+        assertEquals(1, userSrc.callCount); // one user batch, not two
+    }
+
     private record User(long id, String name) {
     }
 
     private record Post(long id, long authorId, String title) {
+    }
+
+    private record PostOpt(long id, Optional<Long> authorId, String title) {
     }
 
     static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {

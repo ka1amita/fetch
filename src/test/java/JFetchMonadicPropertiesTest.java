@@ -29,9 +29,9 @@ import static org.junit.Assert.assertNull;
  */
 class JFetchMonadicPropertiesTest {
 
-    private static JFetch.DataSource<Long, String> src(Map<Long, String> data) {
+    private static <ID> JFetch.DataSource<ID, String> src(Map<ID, String> data) {
         return ids -> {
-            var result = new HashMap<Long, String>();
+            var result = new HashMap<ID, String>();
             ids.stream().filter(data::containsKey).forEach(id -> result.put(id, data.get(id)));
             return result;
         };
@@ -77,10 +77,10 @@ class JFetchMonadicPropertiesTest {
     @Property
     void functorComposition(
             @ForAll @LongRange(min = 1, max = 100) long id,
-            @ForAll("maps") Map<Long, String> map
+            @ForAll("maps") Map<Long, String> map,
+            @ForAll Function<String, String> f,
+            @ForAll Function<String, String> g
     ) {
-        Function<String, String> f = s -> s;
-        Function<String, String> g = String::toUpperCase;
         assertEquals(
                 run(JFetch.single(id, src(map)).map(f.andThen(g))),
                 run(JFetch.single(id, src(map)).map(f).map(g))
@@ -88,8 +88,19 @@ class JFetchMonadicPropertiesTest {
     }
 
     @Property
+    void customFunctorComposition() {
+        var map = Map.<Integer, String>of();
+        var f = (Function<String, String>) String::toUpperCase;
+        var g = (Function<String, String>) String::toLowerCase;
+        assertEquals(
+                run(JFetch.single(1, src(map)).map(f.andThen(g))),
+                run(JFetch.single(1, src(map)).map(f).map(g))
+        );
+    }
+
+    @Property
     void monadLeftIdentityPure(@ForAll String value) {
-        Function<String, JFetch<String>> f = s -> new JFetch.Pure<>(s);
+        Function<String, JFetch<String>> f = JFetch.Pure::new;
         assertEquals(run(new JFetch.Pure<>(value).flatMap(f)), run(f.apply(value)));
     }
 
@@ -151,9 +162,9 @@ class JFetchMonadicPropertiesTest {
     @Property
     void flatMapPureEqualsMap(
             @ForAll @LongRange(min = 1, max = 100) long id,
-            @ForAll("maps") Map<Long, String> map
+            @ForAll("maps") Map<Long, String> map,
+            @ForAll Function<String, String> f
     ) {
-        Function<String, Integer> f = s -> s.length();
         assertEquals(
                 run(JFetch.single(id, src(map)).flatMap(s -> new JFetch.Pure<>(f.apply(s)))),
                 run(JFetch.single(id, src(map)).map(f))

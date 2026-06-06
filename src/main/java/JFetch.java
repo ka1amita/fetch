@@ -39,7 +39,7 @@ public abstract sealed class JFetch<T> {
     public static <ID, A> JFetch<Optional<A>> sequenceSingle(Optional<ID> maybeId, DataSource<ID, A> source) {
         return sequence(maybeId.map(id -> JFetch.single(id, source)));
     }
-    
+
     public static <ID, A> JFetch<Optional<A>> singleOption(ID id, DataSource<ID, A> source) {
         return JFetch.single(id, source).map(Optional::ofNullable);
     }

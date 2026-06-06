@@ -4,6 +4,8 @@ import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
+import static java.util.Objects.requireNonNull;
+
 /**
  * A description of a data-fetching computation that produces a value of type {@code T}.
  * <p>
@@ -21,8 +23,12 @@ public abstract sealed class JFetch<T> {
     private JFetch() {
     }
 
+    public static <A> JFetch<A> empty() {
+        return new Empty<>();
+    }
+
     public static <A> JFetch<A> pure(A value) {
-        return new JFetch.Pure<>(value);
+        return new Pure<>(value);
     }
 
     @SuppressWarnings("unchecked")
@@ -60,7 +66,7 @@ public abstract sealed class JFetch<T> {
     public static <A> JFetch<Optional<A>> sequence(Optional<JFetch<A>> maybeFetch) {
         return maybeFetch
                 .map(fetch -> fetch.map(Optional::of))
-                .orElseGet(() -> new JFetch.Pure<>(Optional.empty()));
+                .orElseGet(() -> new Pure<>(Optional.empty()));
     }
 
     public <B> JFetch<B> map(Function<T, B> f) {
@@ -73,14 +79,45 @@ public abstract sealed class JFetch<T> {
 
     @FunctionalInterface
     public interface DataSource<ID, T> {
-        Map<ID, T> fetch(Set<ID> ids);
+
+        static <ID, T> DataSource<ID, T> of(Function<Iterable<ID>, ? extends Iterable<T>> fetchByIds, Function<? super T, ? extends ID> idAccessor) {
+            return ids -> {
+                var resultByIds = new HashMap<ID, Optional<T>>();
+                ids.forEach(id -> resultByIds.put(id, Optional.empty()));
+                var results = fetchByIds.apply(ids);
+                results.forEach(result -> resultByIds.put(
+                        requireNonNull(idAccessor.apply(requireNonNull(result))),
+                        Optional.of(result)
+                ));
+                return resultByIds;
+            };
+        }
+
+        static <ID, T> DataSource<ID, T> of(Map<? extends ID, ? extends T> map) {
+            return ids -> {
+                var resultByIds = new HashMap<ID, Optional<T>>();
+                ids.forEach(id -> resultByIds.put(id, Optional.empty()));
+                map.forEach((key, value) -> resultByIds.put(
+                        requireNonNull(key),
+                        Optional.of(value)
+                ));
+                return resultByIds;
+            };
+        }
+
+        Map<ID, Optional<T>> fetch(Set<ID> ids);
+    }
+
+    static final class Empty<A> extends JFetch<A> {
+        public Empty() {
+        }
     }
 
     static final class Pure<A> extends JFetch<A> {
         public final A value;
 
         public Pure(A value) {
-            this.value = value;
+            this.value = Objects.requireNonNull(value);
         }
     }
 
@@ -125,6 +162,11 @@ public abstract sealed class JFetch<T> {
     }
 
     private record Request(Object id, DataSource<Object, Object> source) {
+
+        private Request {
+            Objects.requireNonNull(id, "ID must not be null");
+            Objects.requireNonNull(source, "source must not be null");
+        }
     }
 
     /**
@@ -150,7 +192,8 @@ public abstract sealed class JFetch<T> {
 
         private static List<Request> pending(JFetch<?> fetch) {
             return switch (fetch) {
-                case JFetch.Pure<?> ignored -> List.of();
+                case JFetch.Empty<?> ignored -> List.of();
+                case Pure<?> ignored -> List.of();
                 case JFetch.Single<?> s -> List.of(new Request(s.req.id(), s.req.source()));
                 case JFetch.Mapped<?, ?> m -> pending(m.fetch);
                 case JFetch.Zipped<?, ?, ?> z -> {
@@ -162,9 +205,10 @@ public abstract sealed class JFetch<T> {
             };
         }
 
-        private static <T> JFetch<T> advance(JFetch<T> fetch, Map<DataSource<Object, Object>, Map<Object, Object>> cache) {
+        private static <T> JFetch<T> advance(JFetch<T> fetch, Map<DataSource<Object, Object>, Map<Object, Optional<Object>>> cache) {
             return switch (fetch) {
-                case JFetch.Pure<T> _ -> fetch;
+                case JFetch.Empty<T> e -> e;
+                case Pure<T> p -> p;
                 case JFetch.Single<T> s -> advanceSingle(s, cache);
                 case JFetch.Mapped<?, T> m -> advanceMapped((Mapped<?, T>) m, cache);
                 case JFetch.Zipped<?, ?, T> z -> advanceZipped((Zipped<?, ?, T>) z, cache);
@@ -173,43 +217,51 @@ public abstract sealed class JFetch<T> {
         }
 
         @SuppressWarnings("unchecked")
-        private static <A> JFetch<A> advanceSingle(Single<A> s, Map<DataSource<Object, Object>, Map<Object, Object>> cache) {
-            var src = s.req.source();
-            return new Pure<>((A) cache.get(src).get(s.req.id()));
+        private static <A> JFetch<A> advanceSingle(Single<A> raw, Map<DataSource<Object, Object>, Map<Object, Optional<Object>>> cache) {
+            return cache.get(raw.req.source()).get(raw.req.id()).map(a -> (JFetch<A>) new Pure<>((A) a)).orElse(new Empty<>());
         }
 
         @SuppressWarnings("unchecked")
-        private static <A, B> JFetch<B> advanceMapped(Mapped<A, B> raw, Map<DataSource<Object, Object>, Map<Object, Object>> cache) {
+        private static <A, B> JFetch<B> advanceMapped(Mapped<A, B> raw, Map<DataSource<Object, Object>, Map<Object, Optional<Object>>> cache) {
             var advanced = advance(raw.fetch, cache);
-            return advanced instanceof JFetch.Pure<?> p
-                    ? new Pure<>(raw.f.apply((A) p.value))
-                    : new Mapped<>(advanced, raw.f);
+            return advanced instanceof Empty<?> e
+                    ? (JFetch<B>) e
+                    : advanced instanceof Pure<?> p
+                      ? new Pure<>(raw.f.apply((A) p.value))
+                      : new Mapped<>(advanced, raw.f);
         }
 
         @SuppressWarnings("unchecked")
-        private static <A, B, C> JFetch<C> advanceZipped(Zipped<A, B, C> raw, Map<DataSource<Object, Object>, Map<Object, Object>> cache) {
+        private static <A, B, C> JFetch<C> advanceZipped(Zipped<A, B, C> raw, Map<DataSource<Object, Object>, Map<Object, Optional<Object>>> cache) {
             var advLeft = advance(raw.left, cache);
             var advRight = advance(raw.right, cache);
-            return advLeft instanceof JFetch.Pure<?> pl && advRight instanceof JFetch.Pure<?> pr
-                    ? new Pure<>(raw.f.apply((A) pl.value, (B) pr.value))
-                    : new Zipped<>(advLeft, advRight, raw.f);
+            return advLeft instanceof Empty<?> el || advRight instanceof Empty<?> er
+                    ? new Empty<>()
+                    : advLeft instanceof Pure<?> pl && advRight instanceof Pure<?> pr
+                      ? new Pure<>(raw.f.apply((A) pl.value, (B) pr.value))
+                      : new Zipped<>(advLeft, advRight, raw.f);
         }
 
         @SuppressWarnings("unchecked")
-        private static <A, B> JFetch<B> advanceFlatMapped(FlatMapped<A, B> raw, Map<DataSource<Object, Object>, Map<Object, Object>> cache) {
+        private static <A, B> JFetch<B> advanceFlatMapped(FlatMapped<A, B> raw, Map<DataSource<Object, Object>, Map<Object, Optional<Object>>> cache) {
             var advanced = advance(raw.fetch, cache);
-            return advanced instanceof JFetch.Pure<?> p
-                    ? raw.f.apply((A) p.value)
-                    : new FlatMapped<>(advanced, raw.f);
+            return advanced instanceof Empty<?> e
+                    ? (JFetch<B>) e
+                    : advanced instanceof Pure<?> p
+                      ? raw.f.apply((A) p.value)
+                      : new FlatMapped<>(advanced, raw.f);
         }
 
         @SuppressWarnings("unchecked")
         public static <A> A run(JFetch<A> fetch) {
             var currentFetch = fetch;
-            var cache = new HashMap<DataSource<Object, Object>, Map<Object, Object>>();
+            var cache = new HashMap<DataSource<Object, Object>, Map<Object, Optional<Object>>>();
             while (true) {
-                if (currentFetch instanceof JFetch.Pure<?> p) {
+                if (currentFetch instanceof Pure<?> p) {
                     return (A) p.value;
+                }
+                if (currentFetch instanceof JFetch.Empty<?>) {
+                    return null;
                 }
 
                 // Phase 1: collect all requests visible at the current frontier.

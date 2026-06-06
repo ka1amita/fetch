@@ -380,23 +380,22 @@ public class JFetchTest {
     }
 
     private static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {
-        private final Map<ID, T> data;
+        private final JFetch.DataSource<ID, T> delegate;
         private final List<Set<ID>> idsHistory = new ArrayList<>();
         private int callCount = 0;
-        private Set<ID> lastIds = null;
+        private Set<ID> lastIds = Set.of();
+
 
         DataSourceMock(Map<ID, T> data) {
-            this.data = data;
+            this.delegate = JFetch.DataSource.of(data);
         }
 
         @Override
-        public Map<ID, T> fetch(Set<ID> ids) {
+        public Map<ID, Optional<T>> fetch(Set<ID> ids) {
             callCount++;
             lastIds = Set.copyOf(ids);
             idsHistory.add(lastIds);
-            var result = new HashMap<ID, T>();
-            ids.stream().filter(data::containsKey).forEach(id -> result.put(id, data.get(id)));
-            return result;
+            return delegate.fetch(ids);
         }
     }
 }

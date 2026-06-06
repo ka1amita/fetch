@@ -29,22 +29,10 @@ import static org.junit.Assert.assertNull;
  */
 class JFetchMonadicPropertiesTest {
 
-    private static <ID> JFetch.DataSource<ID, String> src(Map<ID, String> data) {
-        return ids -> {
-            var result = new HashMap<ID, String>();
-            ids.stream().filter(data::containsKey).forEach(id -> result.put(id, data.get(id)));
-            return result;
-        };
-    }
-
     // ── Functor laws ──────────────────────────────────────────────────────────
     //
     //   fmap id       ≡  id
     //   fmap (g ∘ f)  ≡  fmap g ∘ fmap f
-
-    private static DataSourceMock counting(Map<Long, String> data) {
-        return new DataSourceMock(data);
-    }
 
     // Single shared key universe: IDs and map keys both in [1..100].
     // Being generated independently means the ID is absent from the map roughly
@@ -69,8 +57,8 @@ class JFetchMonadicPropertiesTest {
             @ForAll("maps") Map<Long, String> map
     ) {
         assertEquals(
-                run(JFetch.single(id, src(map))),
-                run(JFetch.single(id, src(map)).map(x -> x))
+                run(JFetch.single(id, JFetch.DataSource.of(map))),
+                run(JFetch.single(id, JFetch.DataSource.of(map)).map(x -> x))
         );
     }
 
@@ -82,8 +70,8 @@ class JFetchMonadicPropertiesTest {
             @ForAll Function<String, String> g
     ) {
         assertEquals(
-                run(JFetch.single(id, src(map)).map(f.andThen(g))),
-                run(JFetch.single(id, src(map)).map(f).map(g))
+                run(JFetch.single(id, JFetch.DataSource.of(map)).map(f.andThen(g))),
+                run(JFetch.single(id, JFetch.DataSource.of(map)).map(f).map(g))
         );
     }
 
@@ -93,8 +81,8 @@ class JFetchMonadicPropertiesTest {
         var f = (Function<String, String>) String::toUpperCase;
         var g = (Function<String, String>) String::toLowerCase;
         assertEquals(
-                run(JFetch.single(1, src(map)).map(f.andThen(g))),
-                run(JFetch.single(1, src(map)).map(f).map(g))
+                run(JFetch.single(1, JFetch.DataSource.of(map)).map(f.andThen(g))),
+                run(JFetch.single(1, JFetch.DataSource.of(map)).map(f).map(g))
         );
     }
 
@@ -111,8 +99,8 @@ class JFetchMonadicPropertiesTest {
     ) {
         // pure(id) >>= single(_, src)  ≡  single(id, src)
         assertEquals(
-                run(new JFetch.Pure<>(id).flatMap(i -> JFetch.single(i, src(map)))),
-                run(JFetch.single(id, src(map)))
+                run(new JFetch.Pure<>(id).flatMap(i -> JFetch.single(i, JFetch.DataSource.of(map)))),
+                run(JFetch.single(id, JFetch.DataSource.of(map)))
         );
     }
 
@@ -127,8 +115,8 @@ class JFetchMonadicPropertiesTest {
     ) {
         // Holds for null too: both sides produce null when id is absent.
         assertEquals(
-                run(JFetch.single(id, src(map)).flatMap(JFetch.Pure::new)),
-                run(JFetch.single(id, src(map)))
+                run(JFetch.single(id, JFetch.DataSource.of(map)).flatMap(JFetch.Pure::new)),
+                run(JFetch.single(id, JFetch.DataSource.of(map)))
         );
     }
 
@@ -143,8 +131,8 @@ class JFetchMonadicPropertiesTest {
             @ForAll @LongRange(min = 1, max = 100) long gId,
             @ForAll("maps") Map<Long, String> map
     ) {
-        var lSrc = counting(map);
-        var rSrc = counting(map);
+        var lSrc = new DataSourceMock<>(map);
+        var rSrc = new DataSourceMock<>(map);
 
         Function<String, JFetch<String>> fL = s -> JFetch.single(fId, lSrc).map(v -> s.toUpperCase() + v);
         Function<String, JFetch<String>> gL = s -> JFetch.single(gId, lSrc).map(v -> s.toUpperCase() + v);
@@ -166,8 +154,8 @@ class JFetchMonadicPropertiesTest {
             @ForAll Function<String, String> f
     ) {
         assertEquals(
-                run(JFetch.single(id, src(map)).flatMap(s -> new JFetch.Pure<>(f.apply(s)))),
-                run(JFetch.single(id, src(map)).map(f))
+                run(JFetch.single(id, JFetch.DataSource.of(map)).flatMap(s -> new JFetch.Pure<>(f.apply(s)))),
+                run(JFetch.single(id, JFetch.DataSource.of(map)).map(f))
         );
     }
 
@@ -185,11 +173,11 @@ class JFetchMonadicPropertiesTest {
             @ForAll @LongRange(min = 1, max = 100) long id2,
             @ForAll("maps") Map<Long, String> map
     ) {
-        var src = counting(map);
+        var src = new DataSourceMock<>(map);
         // String.valueOf handles null; we care about call count, not the result.
         run(JFetch.map2(JFetch.single(id1, src), JFetch.single(id2, src),
                 (a, b) -> a + b));
-        assertEquals(1, src.calls);
+        assertEquals(1, src.callCount);
     }
 
     @Property
@@ -197,9 +185,9 @@ class JFetchMonadicPropertiesTest {
             @ForAll @Size(min = 1, max = 8) List<@LongRange(min = 1, max = 100) Long> ids,
             @ForAll("maps") Map<Long, String> map
     ) {
-        var src = counting(map);
+        var src = new DataSourceMock<>(map);
         run(JFetch.sequence(ids.stream().map(id -> JFetch.single(id, src)).toList()));
-        assertEquals(1, src.calls);
+        assertEquals(1, src.callCount);
     }
 
     // ── Absent-key behaviour ──────────────────────────────────────────────────
@@ -213,7 +201,7 @@ class JFetchMonadicPropertiesTest {
             @ForAll @Size(min = 1, max = 8) List<@LongRange(min = 1, max = 100) Long> ids,
             @ForAll("maps") Map<Long, String> map
     ) {
-        var src = counting(map);
+        var src = new DataSourceMock<>(map);
         run(JFetch.sequence(ids.stream().map(id -> JFetch.single(id, src)).toList()));
         assertEquals(new HashSet<>(ids), src.lastIds);
     }
@@ -225,7 +213,7 @@ class JFetchMonadicPropertiesTest {
     ) {
         // map.get(id) is null for absent IDs; result list contains nulls too.
         // Stream.toList() and List.equals both handle null elements correctly.
-        var src = counting(map);
+        var src = new DataSourceMock<>(map);
         var result = run(JFetch.sequence(ids.stream().map(id -> JFetch.single(id, src)).toList()));
         assertEquals(ids.stream().map(map::get).toList(), result);
     }
@@ -236,7 +224,7 @@ class JFetchMonadicPropertiesTest {
             @ForAll @LongRange(min = 1001, max = 1100) long absentId,
             @ForAll String value
     ) {
-        assertNull(run(JFetch.single(absentId, src(Map.of(presentId, value)))));
+        assertNull(run(JFetch.single(absentId, JFetch.DataSource.of(Map.of(presentId, value)))));
     }
 
     @Property
@@ -246,7 +234,7 @@ class JFetchMonadicPropertiesTest {
     ) {
         assertEquals(
                 Optional.of(value),
-                run(JFetch.singleOption(id, src(Map.of(id, value))))
+                run(JFetch.singleOption(id, JFetch.DataSource.of(Map.of(id, value))))
         );
     }
 
@@ -260,7 +248,7 @@ class JFetchMonadicPropertiesTest {
     ) {
         assertEquals(
                 Optional.empty(),
-                run(JFetch.singleOption(absentId, src(Map.of(presentId, value))))
+                run(JFetch.singleOption(absentId, JFetch.DataSource.of(Map.of(presentId, value))))
         );
     }
 
@@ -272,27 +260,28 @@ class JFetchMonadicPropertiesTest {
     ) {
         // Documents the unsafe default: null flows into .map() silently.
         // Use singleOption to avoid it.
-        var result = run(JFetch.single(absentId, src(Map.of(presentId, value)))
+        var result = run(JFetch.single(absentId, JFetch.DataSource.of(Map.of(presentId, value)))
                 .map(v -> v == null ? "ABSENT" : v.toUpperCase()));
         assertEquals("ABSENT", result);
     }
 
-    private static class DataSourceMock implements JFetch.DataSource<Long, String> {
-        final Map<Long, String> data;
-        int calls = 0;
-        Set<Long> lastIds = Set.of();
+    private static class DataSourceMock<ID, T> implements JFetch.DataSource<ID, T> {
+        private final JFetch.DataSource<ID, T> delegate;
+        private final List<Set<ID>> idsHistory = new ArrayList<>();
+        private int callCount = 0;
+        private Set<ID> lastIds = Set.of();
 
-        DataSourceMock(Map<Long, String> data) {
-            this.data = data;
+
+        DataSourceMock(Map<ID, T> data) {
+            this.delegate = JFetch.DataSource.of(data);
         }
 
         @Override
-        public Map<Long, String> fetch(Set<Long> ids) {
-            calls++;
+        public Map<ID, Optional<T>> fetch(Set<ID> ids) {
+            callCount++;
             lastIds = Set.copyOf(ids);
-            var result = new HashMap<Long, String>();
-            ids.stream().filter(data::containsKey).forEach(id -> result.put(id, data.get(id)));
-            return result;
+            idsHistory.add(lastIds);
+            return delegate.fetch(ids);
         }
     }
 }

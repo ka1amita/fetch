@@ -39,6 +39,8 @@ object Fetch:
 
     override def map[A, B](fa: Fetch[A])(f: A => B): Fetch[B] = Mapped(fa, f)
 
+    override def product[A, B](fa: Fetch[A], fb: Fetch[B]): Fetch[(A, B)] = Zipped(fa, fb, (_, _))
+
     def flatMap[A, B](fa: Fetch[A])(f: A => Fetch[B]): Fetch[B] = FlatMapped(fa, f)
 
     def tailRecM[A, B](a: A)(f: A => Fetch[Either[A, B]]): Fetch[B] =

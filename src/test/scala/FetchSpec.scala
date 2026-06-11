@@ -91,6 +91,36 @@ class FetchSpec extends munit.FunSuite:
     assertEquals(userSrc.lastIdBatch, Set(1L, 3L))
   }
 
+  test("product returns None when the left side misses") {
+    val userSrc = SourceMock(users)
+
+    val fetch = Fetch.request[Long, User](-1L, userSrc) product Fetch.request[Long, User](1L, userSrc)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, none)
+  }
+
+  test("product returns None when the right side misses") {
+    val userSrc = SourceMock(users)
+
+    val fetch = Fetch.request[Long, User](1L, userSrc) product Fetch.request[Long, User](-1L, userSrc)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, none)
+  }
+
+  test("product returns None when both sides miss") {
+    val userSrc = SourceMock(users)
+
+    val fetch = Fetch.request[Long, User](-1L, userSrc) product Fetch.request[Long, User](-2L, userSrc)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, none)
+  }
+
   test("map2 combines two queries with a function into one call") {
     val src = SourceMock(users)
 

@@ -1,5 +1,6 @@
 package com.matejkala.readbehind
 
+import cats.Monad
 import cats.syntax.all.*
 
 trait Source[ID, +R]:
@@ -29,6 +30,19 @@ object Fetch:
     fetches.foldRight(Pure(List.empty[A]))(
       (fa, acc) => map2(fa, acc)(_ :: _)
     )
+
+  given Monad[Fetch] with
+    def pure[A](a: A): Fetch[A] = Pure(a)
+
+    override def map[A, B](fa: Fetch[A])(f: A => B): Fetch[B] = Mapped(fa, f)
+
+    def flatMap[A, B](fa: Fetch[A])(f: A => Fetch[B]): Fetch[B] = FlatMapped(fa, f)
+
+    def tailRecM[A, B](a: A)(f: A => Fetch[Either[A, B]]): Fetch[B] =
+      flatMap(f(a)) {
+        case Right(b) => pure(b)
+        case Left(nextA) => tailRecM(nextA)(f)
+      }
 
   private def pending[A](fetch: Fetch[A]): List[PendingRequest] = fetch match
     case Fetch.Pure(_) => Nil

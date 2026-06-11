@@ -8,9 +8,9 @@ lazy val root = (project in file("."))
     libraryDependencies ++= Seq(
       "org.typelevel" %% "cats-core" % "2.13.0",
       "org.scalameta" %% "munit" % "1.0.0" % Test,
-      "junit"            %  "junit"           % "4.13.2" % Test,
-      "com.github.sbt"   %  "junit-interface" % "0.13.3" % Test,  // replaces novocode; supports JUnit Platform (needed for jqwik)
-      "net.jqwik"        %  "jqwik"           % "1.9.1"  % Test,
+      "junit" % "junit" % "4.13.2" % Test,
+      "com.github.sbt" % "junit-interface" % "0.13.3" % Test, // replaces novocode; supports JUnit Platform (needed for jqwik)
+      "net.jqwik" % "jqwik" % "1.9.1" % Test,
     ),
     testOptions += Tests.Argument(TestFrameworks.JUnit, "-v"),
   )

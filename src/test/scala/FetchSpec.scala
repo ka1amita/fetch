@@ -1,22 +1,17 @@
 package com.matejkala.readbehind
 
-import FetchInterpreter.*
+import cats.data.Nested
+import cats.syntax.all.*
 
 class FetchSpec extends munit.FunSuite:
 
-  // ----------------------------------------------------------------
-  // Mock DataSource — backed by a Map, counts how many times
-  // fetchBatch was called so tests can assert batching behaviour.
-  // ----------------------------------------------------------------
-  class DataSourceMock[E](data: Map[Long, E]) extends DataSource[E]:
+  private class SourceMock[ID, R](data: Map[ID, R]) extends Source[ID, R]:
     var batchCallCount = 0
-    var lastBatchIds: Set[Long] = Set.empty
-    var batchedIds: List[Set[Long]] = List.empty
+    var lastIdBatch: Set[ID] = Set.empty
 
-    def fetchBatch(ids: Set[Long]): Map[Long, E] =
+    def fetchBatch(ids: Set[ID]): Map[ID, R] =
       batchCallCount += 1
-      lastBatchIds = ids
-      batchedIds = ids :: batchedIds
+      lastIdBatch = ids
       data.filter((id, _) => ids.contains(id))
 
   private val users = Map(
@@ -31,243 +26,213 @@ class FetchSpec extends munit.FunSuite:
     11L -> Post(11, 2L, "Effects"),
   )
 
-  // ----------------------------------------------------------------
-  // Pure — no DB call at all
-  // ----------------------------------------------------------------
+  test("Pure returns its value") {
+    val fetch = Fetch.Pure[String]("hello")
 
-  test("Pure returns its value without touching the DataSource") {
-    val source = DataSourceMock(users)
-    val result = interpret(Fetch.Pure[User, String]("hello"))(source)
-    assertEquals(result, "hello")
-    assertEquals(source.batchCallCount, 0)
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, "hello".some)
   }
 
-  // ----------------------------------------------------------------
-  // Single — one leaf, one batch call
-  // ----------------------------------------------------------------
+  test("given record exists in the source then Request fetches and returns it in the result") {
+    val userSrc = SourceMock(users)
 
-  test("single query fetches once") {
-    val userSource = DataSourceMock(users)
-    val result = interpret(Fetch.single[User](1L))(userSource)
-    assertEquals(result, User(1, "Alice"))
-    assertEquals(userSource.batchCallCount, 1)
+    val fetch = Fetch.request[Long, User](1L, userSrc)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, User(1, "Alice").some)
+    assertEquals(userSrc.batchCallCount, 1)
+  }
+
+  test("given record doesn't exist in the source then Request fetches and returns empty result") {
+    val userSrc = SourceMock(users)
+
+    val fetch = Fetch.request[Long, User](-1L, userSrc)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, none[User])
+    assertEquals(userSrc.batchCallCount, 1)
   }
 
   test("single query with map transforms the result") {
-    val source = DataSourceMock(users)
-    val result = interpret(Fetch.single[User](2L).map(_.name))(source)
-    assertEquals(result, "Bob")
-    assertEquals(source.batchCallCount, 1)
+    val userSrc = SourceMock(users)
+
+    val fetch = Fetch.request[Long, User](2L, userSrc).map(_.name)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, "Bob".some)
+    assertEquals(userSrc.batchCallCount, 1)
   }
 
-  // ----------------------------------------------------------------
-  // zip / map2 — two independent fetches → ONE batch call
-  // ----------------------------------------------------------------
+  test("map2 batches two queries into one call") {
+    val userSrc = SourceMock(users)
 
-  test("zip batches two queries into one call") {
-    val source = DataSourceMock(users)
-    val query = Fetch.single[User](1L) zip Fetch.single[User](3L)
-    val result = interpret(query)(source)
+    val fetch = Fetch.map2(Fetch.request[Long, User](1L, userSrc), Fetch.request[Long, User](3L, userSrc))((_, _))
 
-    assertEquals(result, (User(1, "Alice"), User(3, "Carol")))
-    assertEquals(source.batchCallCount, 1)
-    assertEquals(source.lastBatchIds, Set(1L, 3L))
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, (User(1, "Alice"), User(3, "Carol")).some)
+    assertEquals(userSrc.batchCallCount, 1)
+    assertEquals(userSrc.lastIdBatch, Set(1L, 3L))
   }
 
   test("map2 combines two queries with a function into one call") {
-    val source = DataSourceMock(users)
-    val fetch = Fetch.map2(
-      Fetch.single[User](1L).map(_.name),
-      Fetch.single[User](2L).map(_.name),
-    )(_ + " & " + _)
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, "Alice & Bob")
-    assertEquals(source.batchCallCount, 1)
+    val fetch = Fetch.map2(
+      Fetch.request[Long, User](1L, src).map(_.name),
+      Fetch.request[Long, User](2L, src).map(_.name),
+    )(_ + " & " + _)
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, "Alice & Bob".some)
+    assertEquals(src.batchCallCount, 1)
   }
 
-  // ----------------------------------------------------------------
-  // sequence — N fetches → ONE batch call
-  // ----------------------------------------------------------------
-
   test("sequence of queries issues exactly one batch call") {
-    val source = DataSourceMock(users)
-    val fetch = Fetch.sequence(
-      List(1L, 2L, 3L, 4L).map(Fetch.single[User])
-    )
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, List(User(1, "Alice"), User(2, "Bob"), User(3, "Carol"), User(4, "Dave")))
-    assertEquals(source.batchCallCount, 1)
+    val fetch = Fetch.sequence(List(1L, 2L, 3L, 4L).map(Fetch.request(_, src)))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, List(User(1, "Alice"), User(2, "Bob"), User(3, "Carol"), User(4, "Dave")).some)
+    assertEquals(src.batchCallCount, 1)
   }
 
   test("sequence preserves the original list order") {
-    val source = DataSourceMock(users)
+    val src = SourceMock(users)
     val ids = List(4L, 2L, 1L, 3L)
-    val result = interpret(Fetch.sequence(
-      ids.map(Fetch.single[User])
-    ))(source)
 
-    assertEquals(result.map(_.id), ids)
+    val fetch = Fetch.sequence(ids.map(Fetch.request(_, src)))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(Nested(result).map(_.id).value, ids.some)
   }
 
-  // ----------------------------------------------------------------
-  // Deduplication — same ID requested N times → fetched once
-  // ----------------------------------------------------------------
-
   test("duplicate queries are deduplicated in the batch") {
-    val source = DataSourceMock(users)
-    // id 1 appears multiple times in the list
-    val fetch = Fetch.sequence(
-      List(1L, 1L).map(Fetch.single[User])
-    )
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(source.lastBatchIds, Set(1L))
-    assertEquals(result, List.fill(2)(User(1, "Alice")))
+    val fetch = Fetch.sequence(List(1L, 1L).map(Fetch.request(_, src)))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(src.lastIdBatch, Set(1L))
+    assertEquals(result, List.fill(2)(User(1, "Alice")).some)
   }
 
   test("mixed list with duplicates issues one call with unique ids") {
-    val source = DataSourceMock(users)
-    val fetch = Fetch.sequence(
-      List(1L, 2L, 1L).map(Fetch.single[User])
-    )
-    interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(source.batchCallCount, 1)
-    assertEquals(source.lastBatchIds, Set(1L, 2L))
+    val fetch = Fetch.sequence(List(1L, 2L, 1L).map(Fetch.request(_, src)))
+
+    Fetch.run(fetch)
+
+    assertEquals(src.batchCallCount, 1)
+    assertEquals(src.lastIdBatch, Set(1L, 2L))
   }
-
-  // ----------------------------------------------------------------
-  // pending — pure tree inspection, no DB calls
-  // ----------------------------------------------------------------
-
-  test("pending collects the exact set of ids without executing") {
-    val fetch = Fetch.sequence(List(1L, 2L, 3L).map(Fetch.single[User]))
-    assertEquals(pending(fetch), Set(1L, 2L, 3L))
-  }
-
-  test("pending on Pure is empty") {
-    assertEquals(pending(Fetch.Pure[User, Int](42)), Set.empty[Long])
-  }
-
-  // ----------------------------------------------------------------
-  // FlatMapped — sequential dependency forces multiple rounds
-  // ----------------------------------------------------------------
 
   test("flatMap requires two rounds: one for each sequential step") {
-    val source = DataSourceMock(users)
-    // Fetch user 1, then fetch the user whose id = first user's id + 1
-    val fetch = Fetch.single[User](1L).flatMap(u => Fetch.single[User](u.id + 1))
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, User(2, "Bob"))
-    assertEquals(source.batchCallCount, 2)
+    val fetch = Fetch.request[Long, User](1L, src).flatMap(u => Fetch.request[Long, User](u.id + 1, src))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, User(2, "Bob").some)
+    assertEquals(src.batchCallCount, 2)
   }
 
   test("flatMap: independent fetches on each side are still batched within their round") {
-    val source = DataSourceMock(users)
-    // Round 1: fetch users 1 and 2 in one batch
-    // Round 2: fetch users 2 and 3 in one batch (ids derived from round-1 results)
-    val fetch =
-      Fetch.map2(Fetch.single[User](1L), Fetch.single[User](2L))((u1, u2) => (u1.id + 1, u2.id + 1))
-        .flatMap((id1, id2) =>
-          Fetch.map2(Fetch.single[User](id1), Fetch.single[User](id2))((a, b) => List(a, b))
-        )
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, List(User(2, "Bob"), User(3, "Carol")))
-    assertEquals(source.batchCallCount, 2)
+    val fetch =
+      Fetch.map2(Fetch.request[Long, User](1L, src), Fetch.request[Long, User](2L, src))((u1, u2) => (u1.id + 1, u2.id + 1))
+        .flatMap((id1, id2) =>
+          Fetch.map2(Fetch.request[Long, User](id1, src), Fetch.request[Long, User](id2, src))((a, b) => List(a, b))
+        )
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, List(User(2, "Bob"), User(3, "Carol")).some)
+    assertEquals(src.batchCallCount, 2)
   }
 
   test("chained flatMaps require one round per sequential step") {
-    val source = DataSourceMock(users)
-    // Three steps chained: user 1 → user 2 → user 3
-    val fetch =
-      Fetch.single[User](1L)
-        .flatMap(u => Fetch.single[User](u.id + 1))
-        .flatMap(u => Fetch.single[User](u.id + 1))
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, User(3, "Carol"))
-    assertEquals(source.batchCallCount, 3)
+    val fetch =
+      Fetch.request[Long, User](1L, src)
+        .flatMap(u => Fetch.request[Long, User](u.id + 1, src))
+        .flatMap(u => Fetch.request[Long, User](u.id + 1, src))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, User(3, "Carol").some)
+    assertEquals(src.batchCallCount, 3)
   }
 
   test("flatMap after a Pure does not add an extra round") {
-    val source = DataSourceMock(users)
-    val fetch = Fetch.Pure[User, Long](2L).flatMap(id => Fetch.single[User](id))
-    val result = interpret(fetch)(source)
+    val src = SourceMock(users)
 
-    assertEquals(result, User(2, "Bob"))
-    assertEquals(source.batchCallCount, 1)
+    val fetch = Fetch.pure(2L).flatMap(id => Fetch.request[Long, User](id, src))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, User(2, "Bob").some)
+    assertEquals(src.batchCallCount, 1)
   }
 
-  // ----------------------------------------------------------------
-  // Step 10 — Multiple entity types (FetchM)
-  // ----------------------------------------------------------------
+  test("mixing two entity types issues one batch per source in one round") {
+    val userSrc = SourceMock(users)
+    val postSrc = SourceMock(posts)
 
-  class UserSourceMock(data: Map[Long, User]) extends DataSource[User]:
-    var callCount = 0
-
-    def fetchBatch(ids: Set[Long]): Map[Long, User] =
-      callCount += 1
-      data.filter((id, _) => ids.contains(id))
-
-  class PostSourceMock(data: Map[Long, Post]) extends DataSource[Post]:
-    var callCount = 0
-
-    def fetchBatch(ids: Set[Long]): Map[Long, Post] =
-      callCount += 1
-      data.filter((id, _) => ids.contains(id))
-
-  test("FetchM: mixing two entity types issues one batch per source in one round") {
-    val userSrc = UserSourceMock(users)
-    val postSrc = PostSourceMock(posts)
-
-    val fetch = FetchM.map2(
-      FetchM.single(1L, userSrc),
-      FetchM.single(10L, postSrc),
+    val fetch = Fetch.map2(
+      Fetch.request(1L, userSrc),
+      Fetch.request(10L, postSrc),
     )((u, p) => s"${u.name} wrote '${p.title}'")
 
-    val result = FetchMInterpreter.interpret(fetch)
+    val result = Fetch.run(fetch)
 
-    assertEquals(result, "Alice wrote 'FP in Scala'")
-    assertEquals(userSrc.callCount, 1) // one batch to users
-    assertEquals(postSrc.callCount, 1) // one batch to posts — in the SAME round
+    assertEquals(result, "Alice wrote 'FP in Scala'".some)
+    assertEquals(userSrc.batchCallCount, 1)
+    assertEquals(postSrc.batchCallCount, 1)
   }
 
-  test("FetchM: sequence over mixed sources batches each source independently") {
-    val userSrc = UserSourceMock(users)
-    val postSrc = PostSourceMock(posts)
+  test("sequence over mixed sources batches each source independently") {
+    val userSrc = SourceMock(users)
+    val postSrc = SourceMock(posts)
 
-    // Load two users and two posts all in one round
-    val fetch = FetchM.map2(
-      FetchM.sequence(List(1L, 2L).map(FetchM.single(_, userSrc))),
-      FetchM.sequence(List(10L, 11L).map(FetchM.single(_, postSrc))),
+    val fetch = Fetch.map2(
+      Fetch.sequence(List(1L, 2L).map(Fetch.request(_, userSrc))),
+      Fetch.sequence(List(10L, 11L).map(Fetch.request(_, postSrc))),
     )((us, ps) => (us.map(_.name), ps.map(_.title)))
 
-    val (names, titles) = FetchMInterpreter.interpret(fetch)
+    val (names, titles) = Fetch.run(fetch).get
 
     assertEquals(names, List("Alice", "Bob"))
     assertEquals(titles, List("FP in Scala", "Effects"))
-    assertEquals(userSrc.callCount, 1)
-    assertEquals(postSrc.callCount, 1)
+    assertEquals(userSrc.batchCallCount, 1)
+    assertEquals(postSrc.batchCallCount, 1)
   }
 
-  test("FetchM: flatMap across entity types still batches within each round") {
-    val userSrc = UserSourceMock(users)
-    val postSrc = PostSourceMock(posts)
+  test("flatMap across entity types still batches within each round") {
+    val userSrc = SourceMock(users)
+    val postSrc = SourceMock(posts)
 
-    // Round 1: fetch post 10
-    // Round 2: fetch the post's author (a User) — id comes from round 1
-    val fetch = FetchM.single(10L, postSrc)
-      .flatMap(post => FetchM.single(1L, userSrc))
-      .flatMap(post => FetchM.single(11L, postSrc))
-      .flatMap(post => FetchM.single(2L, userSrc))
+    val fetch = Fetch.request(10L, postSrc)
+      .flatMap(_ => Fetch.request(1L, userSrc))
+      .flatMap(_ => Fetch.request(11L, postSrc))
+      .flatMap(_ => Fetch.request(2L, userSrc))
 
-    val result = FetchMInterpreter.interpret(fetch)
+    val result = Fetch.run(fetch)
 
-    assertEquals(result, User(2, "Bob"))
-    assertEquals(postSrc.callCount, 2)
-    assertEquals(userSrc.callCount, 2)
+    assertEquals(result, User(2, "Bob").some)
+    assertEquals(postSrc.batchCallCount, 2)
+    assertEquals(userSrc.batchCallCount, 2)
   }

@@ -1,12 +1,12 @@
 package com.matejkala.readbehind
 
-class SourceMock[ID, R](data: Map[ID, R]) extends Source[ID, R]:
+class SourceMock[K, V](data: Map[K, V]) extends IndexedSource[K, V]:
   var batchCallCount = 0
-  var lastIdBatch: Set[ID] = Set.empty
-  var idBatches: List[Set[ID]] = List.empty
+  var lastKeyBatch: Set[K] = Set.empty
+  var keyBatches: List[Set[K]] = List.empty
 
-  def fetchBatch(ids: Set[ID]): Map[ID, R] =
+  def indexedRecords(keys: Set[K]): Map[K, V] =
     batchCallCount += 1
-    lastIdBatch = ids
-    idBatches = ids :: idBatches
-    data.filter((id, _) => ids.contains(id))
+    lastKeyBatch = keys
+    keyBatches = keys :: keyBatches
+    data.filter((key, _) => keys.contains(key))

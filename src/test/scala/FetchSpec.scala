@@ -135,6 +135,20 @@ class FetchSpec extends munit.FunSuite:
     assertEquals(src.batchCallCount, 1)
   }
 
+  test("map2 with Option-valued fetches delivers Option params to the combining function without short-circuiting and batches fetches") {
+    val src = SourceMock(users.view.mapValues(_.some).toMap + (-1L -> none[User]))
+
+    val fetch = Fetch.map2(
+      Fetch.request[Long, Option[User]](1L, src),
+      Fetch.request[Long, Option[User]](-1L, src),
+    )((u1, u2) => (u1.map(_.name), u2.map(_.name)))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, ("Alice".some, none[String]).some)
+    assertEquals(src.batchCallCount, 1)
+  }
+
   test("sequence of queries issues exactly one batch call") {
     val src = SourceMock(users)
 

@@ -82,19 +82,31 @@ object Fetch:
         case Fetch.Empty => Fetch.Empty
         case adv => Fetch.FlatMapped(adv, f)
 
-  @annotation.tailrec
-  def run[A](fetch: Fetch[A]): Option[A] = fetch match
-    case Fetch.Pure(a) => a.some
-    case Fetch.Empty => None
-    case _ =>
-      val reqs = pending(fetch)
-      val cache: Cache = reqs
-        .groupBy(_.src)
-        .map { (src, reqsForSrc) =>
-          val ids = reqsForSrc.map(_.id).toSet
-          val results = src.fetchBatch(ids)
-          src -> results
+  def run[A](fetch: Fetch[A]): Option[A] =
+    @annotation.tailrec
+    def loop(fetch: Fetch[A], cache: Cache): Option[A] = fetch match
+      case Fetch.Pure(a) => a.some
+      case Fetch.Empty => None
+      case _ =>
+        val reqs = pending(fetch)
+        val newReqs = reqs.filterNot { req =>
+          cache.get(req.src).exists(_.contains(req.id))
         }
-      run(advance(fetch, cache))
+        val newCache: Cache = newReqs
+          .groupBy(_.src)
+          .map { (src, reqsForSrc) =>
+            val ids = reqsForSrc.map(_.id).toSet
+            val results = src.fetchBatch(ids)
+            src -> results
+          }
+        val mergedCache = newCache.foldLeft(cache) { case (acc, (src, reqsForSrc)) =>
+          acc.updatedWith(src) {
+            case Some(existing) => Some(existing ++ reqsForSrc)
+            case None => Some(reqsForSrc)
+          }
+        }
+        loop(advance(fetch, mergedCache), mergedCache)
+
+    loop(fetch, Map.empty)
 
   private case class PendingRequest(id: Any, src: Source[Any, Any])

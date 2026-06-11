@@ -56,6 +56,18 @@ class FetchSpec extends munit.FunSuite:
     assertEquals(userSrc.batchCallCount, 1)
   }
 
+  test("given records exist in the source then the same dependent Requests are cached and return the result") {
+    val userSrc = SourceMock(users.view.mapValues(_.some).toMap)
+
+    val fetch = (Fetch.request[Long, Option[User]](1L, userSrc) product Fetch.request[Long, Option[User]](2L, userSrc))
+      .flatMap(_ => Fetch.request[Long, Option[User]](1L, userSrc) product Fetch.request[Long, Option[User]](2L, userSrc))
+
+    val result = Fetch.run(fetch)
+
+    assertEquals(result, (User(1, "Alice").some, User(2, "Bob").some).some)
+    assertEquals(userSrc.batchCallCount, 1)
+  }
+
   test("given records don't exist in the source then the same dependent Requests are cached and return empty result") {
     val userSrc = SourceMock(users.view.mapValues(_.some).toMap + (-1L -> none[User]))
 

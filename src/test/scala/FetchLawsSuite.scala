@@ -7,10 +7,6 @@ import org.scalacheck.{Arbitrary, Gen}
 
 class FetchLawsSuite extends DisciplineSuite:
 
-  private class SourceStub[ID, R](data: Map[ID, R]) extends Source[ID, R]:
-
-    def fetchBatch(ids: Set[ID]): Map[ID, R] = data.filter((id, _) => ids.contains(id))
-
   given [A: Arbitrary]: Arbitrary[Fetch[A]] = Arbitrary(
     Gen.frequency(
       1 -> Arbitrary.arbitrary[A].map(Fetch.pure),
@@ -20,7 +16,7 @@ class FetchLawsSuite extends DisciplineSuite:
         a <- Arbitrary.arbitrary[A]
         present <- Gen.oneOf(true, false)
         data = if present then base + (key -> a) else base - key
-      yield Fetch.request(key, SourceStub(data)))
+      yield Fetch.request(key, SourceMock(data)))
     )
   )
 

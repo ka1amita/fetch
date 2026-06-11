@@ -5,15 +5,6 @@ import cats.syntax.all.*
 
 class FetchSpec extends munit.FunSuite:
 
-  private class SourceMock[ID, R](data: Map[ID, R]) extends Source[ID, R]:
-    var batchCallCount = 0
-    var lastIdBatch: Set[ID] = Set.empty
-
-    def fetchBatch(ids: Set[ID]): Map[ID, R] =
-      batchCallCount += 1
-      lastIdBatch = ids
-      data.filter((id, _) => ids.contains(id))
-
   private val users = Map(
     1L -> User(1, "Alice"),
     2L -> User(2, "Bob"),

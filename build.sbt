@@ -6,6 +6,7 @@ lazy val root = (project in file("."))
     idePackagePrefix := Some("com.matejkala.readbehind"),
     javacOptions ++= Seq("--release", "25"),
     libraryDependencies ++= Seq(
+      "org.typelevel" %% "cats-core" % "2.13.0",
       "org.scalameta" %% "munit" % "1.0.0" % Test,
       "junit"            %  "junit"           % "4.13.2" % Test,
       "com.github.sbt"   %  "junit-interface" % "0.13.3" % Test,  // replaces novocode; supports JUnit Platform (needed for jqwik)

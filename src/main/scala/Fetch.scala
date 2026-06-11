@@ -8,6 +8,7 @@ trait Source[ID, +R]:
 
 enum Fetch[+R]:
   case Pure[+A](value: A) extends Fetch[A]
+  case Empty extends Fetch[Nothing]
   case Request[ID, +A](id: ID, src: Source[ID, A]) extends Fetch[A]
   case Mapped[B, +A](fetch: Fetch[B], f: B => A) extends Fetch[A]
   case Zipped[B, C, +A](left: Fetch[B], right: Fetch[C], f: (B, C) => A) extends Fetch[A]
@@ -16,6 +17,8 @@ enum Fetch[+R]:
 object Fetch:
 
   def pure[A](value: A): Fetch[A] = Pure(value)
+
+  def empty[A](): Fetch[A] = Empty
 
   def request[ID, A](id: ID, source: Source[ID, A]): Fetch[A] = Request(id, source)
 
@@ -46,6 +49,7 @@ object Fetch:
 
   private def pending[A](fetch: Fetch[A]): List[PendingRequest] = fetch match
     case Fetch.Pure(_) => Nil
+    case Fetch.Empty => Nil
     case Fetch.Request(id, src) => List(PendingRequest(id, src.asInstanceOf[Source[Any, Any]]))
     case Fetch.Mapped(fa, _) => pending(fa)
     case Fetch.Zipped(fa, fb, _) => pending(fa) ++ pending(fb)
@@ -55,24 +59,31 @@ object Fetch:
 
   private def advance[A](fetch: Fetch[A], cache: Cache): Fetch[A] = fetch match
     case Fetch.Pure(a) => Fetch.Pure(a)
+    case Fetch.Empty => Fetch.Empty
     case Fetch.Request(id, src) =>
-      Fetch.Pure(cache(src.asInstanceOf[Source[Any, Any]])(id).asInstanceOf[A])
+      cache.get(src.asInstanceOf[Source[Any, Any]]).flatMap(_.get(id)) match
+        case Some(hit) => Fetch.Pure(hit.asInstanceOf[A])
+        case None => Fetch.Empty
     case Fetch.Mapped(fa, f) =>
       advance(fa, cache) match
         case Fetch.Pure(a) => Fetch.Pure(f(a))
+        case Fetch.Empty => Fetch.Empty
         case adv => Fetch.Mapped(adv, f)
     case Fetch.Zipped(fa, fb, f) =>
       (advance(fa, cache), advance(fb, cache)) match
         case (Fetch.Pure(a), Fetch.Pure(b)) => Fetch.Pure(f(a, b))
+        case (Fetch.Empty, _) | (_, Fetch.Empty) => Fetch.Empty
         case (advA, advB) => Fetch.Zipped(advA, advB, f)
     case Fetch.FlatMapped(fa, f) =>
       advance(fa, cache) match
         case Fetch.Pure(a) => f(a)
+        case Fetch.Empty => Fetch.Empty
         case adv => Fetch.FlatMapped(adv, f)
 
   @annotation.tailrec
   def run[A](fetch: Fetch[A]): Option[A] = fetch match
     case Fetch.Pure(a) => a.some
+    case Fetch.Empty => None
     case _ =>
       val reqs = pending(fetch)
       val cache: Cache = reqs
